@@ -15,12 +15,19 @@
 
 #include "sos.h"
 #include "stm32f4xx_hal.h"
+#include <stdio.h>
 
 /* Use LED1 on NUCLEO-F401RE: PA5 */
 #define SOS_LED_GPIO_PORT GPIOA
 #define SOS_LED_PIN       GPIO_PIN_5
 
 static uint32_t g_unit_ms = 185u; /* default unit in ms (≈185 ms -> 5s total) */
+
+/* UART2 handle for serial output (NFR08: USART2 on PA2/PA3) */
+static UART_HandleTypeDef huart2;
+
+/* 16-bit sequence counter (NFR09) */
+static uint16_t g_sequence = 0u;
 
 /* Local helpers */
 static void led_on(void);
@@ -52,6 +59,29 @@ void SOS_Init(void)
 
     /* Ensure LED is off */
     HAL_GPIO_WritePin(SOS_LED_GPIO_PORT, SOS_LED_PIN, GPIO_PIN_RESET);
+
+    /* Initialize USART2 for serial messages (TX=PA2, RX=PA3)
+     * Parameters per FR07: 115200 8N1, no flow control
+     */
+    __HAL_RCC_USART2_CLK_ENABLE();
+
+    /* Configure PA2 (TX) and PA3 (RX) for AF7 (USART2) */
+    gpio_init.Pin = GPIO_PIN_2 | GPIO_PIN_3;
+    gpio_init.Mode = GPIO_MODE_AF_PP;
+    gpio_init.Pull = GPIO_PULLUP;
+    gpio_init.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
+    gpio_init.Alternate = GPIO_AF7_USART2;
+    HAL_GPIO_Init(GPIOA, &gpio_init);
+
+    huart2.Instance = USART2;
+    huart2.Init.BaudRate = 115200u;
+    huart2.Init.WordLength = UART_WORDLENGTH_8B;
+    huart2.Init.StopBits = UART_STOPBITS_1;
+    huart2.Init.Parity = UART_PARITY_NONE;
+    huart2.Init.Mode = UART_MODE_TX_RX;
+    huart2.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+    huart2.Init.OverSampling = UART_OVERSAMPLING_16;
+    (void)HAL_UART_Init(&huart2);
 }
 
 /**
@@ -84,6 +114,24 @@ void SOS_SendOnce(void)
 {
     /* Compute start tick for start-to-start scheduling */
     const uint32_t start_tick = HAL_GetTick();
+
+    /* Transmit the sequence counter message at the beginning of the visual
+     * SOS cycle. Format: "XXXX: SOS\r\n" where XXXX is a 4-digit decimal
+     * sequence number with leading zeros (FR08, FR10). The message must
+     * begin within 100 ms of visual start and complete before sequence end.
+     */
+    {
+        char msg[16];
+        int len = snprintf(msg, sizeof(msg), "%04u: SOS\r\n", (unsigned)(g_sequence % 10000u));
+        if (len > 0)
+        {
+            /* Blocking transmit; timeout 100 ms to meet FR10 start timing */
+            (void)HAL_UART_Transmit(&huart2, (uint8_t *)msg, (uint16_t)len, 100u);
+        }
+
+        /* Increment sequence counter with rollover at 10000 -> 0 (NFR09) */
+        g_sequence = (uint16_t)((g_sequence + 1u) % 10000u);
+    }
 
     /* S: · · ·  (three dits)
      * Each dit: on 1, off 1 (intra). After letter, inter-character gap should
