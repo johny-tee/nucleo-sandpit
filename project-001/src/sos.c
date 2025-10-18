@@ -126,7 +126,7 @@ void SOS_SendOnce(void)
         if (len > 0)
         {
             /* Blocking transmit; timeout 100 ms to meet FR10 start timing */
-            (void)HAL_UART_Transmit(&huart2, (uint8_t *)msg, (uint16_t)len, 1000u);
+            (void)HAL_UART_Transmit(&huart2, (uint8_t *)msg, (uint16_t)len, 1500u);
         }
 
         /* Increment sequence counter with rollover at 10000 -> 0 (NFR09) */
